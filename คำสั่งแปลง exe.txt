@@ -1,0 +1,4 @@
+
+
+
+pyinstaller --noconsole --onefile importconfigparser.py
