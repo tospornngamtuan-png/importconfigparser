@@ -5,3 +5,5 @@ venv/
 .env
 .idea/
 .vscode/
+mobile/.buildozer/
+mobile/bin/

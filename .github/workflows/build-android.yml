@@ -1,0 +1,80 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "mobile/**"
+      - ".github/workflows/build-android.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            mobile/
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf \
+            cmake \
+            libffi-dev \
+            libltdl-dev \
+            libncurses-dev \
+            libssl-dev \
+            libtool \
+            make \
+            pkg-config \
+            unzip \
+            zip \
+            zlib1g-dev
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Buildozer
+        run: |
+          python -m venv .build-venv
+          . .build-venv/bin/activate
+          python -m pip install --upgrade pip
+          python -m pip install "buildozer==1.5.0" "Cython<3" PyMySQL requests
+
+      - name: Run monitor tests
+        run: |
+          source .build-venv/bin/activate
+          python -m unittest discover -s mobile/tests -p "test_*.py"
+
+      - name: Build debug APK
+        working-directory: mobile
+        run: |
+          source ../.build-venv/bin/activate
+          buildozer android debug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hosxp-db-monitor-debug-apk
+          path: mobile/bin/*.apk
+          if-no-files-found: error
+          retention-days: 14
