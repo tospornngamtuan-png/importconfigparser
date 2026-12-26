@@ -7,6 +7,7 @@ from datetime import datetime
 
 from kivy.app import App
 from kivy.clock import Clock
+from kivy.core.text import LabelBase
 from kivy.core.window import Window
 from kivy.metrics import dp, sp
 from kivy.properties import ListProperty, StringProperty
@@ -27,6 +28,12 @@ from kivy.utils import platform
 from monitor import MonitorService, PROCESS_COLUMNS, sort_processes
 
 
+THAI_FONT = "NotoSansThai"
+LabelBase.register(
+    name=THAI_FONT,
+    fn_regular=os.path.join(os.path.dirname(__file__), "assets", "NotoSansThai.ttf"),
+)
+
 BACKGROUND = (0.95, 0.97, 0.99, 1)
 NAVY = (0.11, 0.20, 0.32, 1)
 BLUE = (0.12, 0.48, 0.78, 1)
@@ -38,6 +45,7 @@ def make_label(text="", size=14, color=NAVY, **kwargs):
     return Label(
         text=text,
         font_size=sp(size),
+        font_name=THAI_FONT,
         color=color,
         halign="left",
         valign="middle",
@@ -54,6 +62,7 @@ def make_button(text, callback, color=BLUE, height=48):
         background_color=color,
         color=(1, 1, 1, 1),
         font_size=sp(14),
+        font_name=THAI_FONT,
     )
     button.bind(on_release=callback)
     return button
@@ -69,6 +78,7 @@ def make_input(hint, text="", password=False):
         height=dp(48),
         padding=(dp(12), dp(12)),
         font_size=sp(15),
+        font_name=THAI_FONT,
     )
 
 
@@ -281,6 +291,7 @@ class MonitorApp(App):
             background_normal="",
             background_color=(0.88, 0.92, 0.96, 1),
             color=NAVY,
+            font_name=THAI_FONT,
         )
         self.sort_spinner.bind(text=self._sort_changed)
         sort_box.add_widget(self.sort_spinner)
@@ -303,6 +314,7 @@ class MonitorApp(App):
             background_normal="",
             background_color=(0.88, 0.92, 0.96, 1),
             color=NAVY,
+            font_name=THAI_FONT,
         )
         copy_controls.add_widget(self.copy_column)
         copy_controls.add_widget(
@@ -691,6 +703,7 @@ class MonitorApp(App):
                 ),
                 color=NAVY,
                 font_size=sp(12),
+                font_name=THAI_FONT,
                 halign="left",
                 valign="middle",
                 padding=(dp(12), dp(6)),
@@ -756,6 +769,7 @@ class MonitorApp(App):
         actions = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
         popup = Popup(
             title="ยืนยัน Kill process",
+            title_font=THAI_FONT,
             content=content,
             size_hint=(0.88, None),
             height=dp(170),
@@ -885,6 +899,7 @@ class MonitorApp(App):
         label.padding = (dp(16), dp(12))
         popup = Popup(
             title=title,
+            title_font=THAI_FONT,
             content=label,
             size_hint=(0.88, None),
             height=dp(180),
