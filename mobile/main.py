@@ -215,8 +215,12 @@ class MonitorApp(App):
 
     def _build_dashboard(self):
         layout = BoxLayout(
-            orientation="vertical", padding=dp(12), spacing=dp(8)
+            orientation="vertical",
+            size_hint_y=None,
+            padding=dp(12),
+            spacing=dp(8),
         )
+        layout.bind(minimum_height=layout.setter("height"))
         layout.canvas.before.clear()
         with layout.canvas.before:
             Color(*BACKGROUND)
@@ -226,7 +230,9 @@ class MonitorApp(App):
             size=lambda *_: self._update_background(layout),
         )
 
-        header = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        header = BoxLayout(
+            size_hint_y=None, height=dp(48), spacing=dp(8)
+        )
         header.add_widget(
             make_label("HOSxP Monitor", size=20, bold=True)
         )
@@ -329,10 +335,12 @@ class MonitorApp(App):
             cols=1, spacing=dp(8), size_hint_y=None, padding=(0, dp(4))
         )
         self.process_list.bind(minimum_height=self.process_list.setter("height"))
-        process_scroll = ScrollView(do_scroll_x=False)
-        process_scroll.add_widget(self.process_list)
-        layout.add_widget(process_scroll)
-        self.dashboard.add_widget(layout)
+        layout.size_hint_y = None
+        layout.add_widget(self.process_list)
+
+        dashboard_scroll = ScrollView(do_scroll_x=False)
+        dashboard_scroll.add_widget(layout)
+        self.dashboard.add_widget(dashboard_scroll)
 
     @staticmethod
     def _update_background(layout):
