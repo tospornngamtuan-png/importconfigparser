@@ -32,6 +32,16 @@ def sort_processes(rows, column, reverse=False):
     return sorted(rows, key=sort_key, reverse=reverse)
 
 
+def paginate_processes(rows, page, page_size):
+    if page_size < 1:
+        raise ValueError("Page size must be greater than zero")
+
+    page_count = max(1, (len(rows) + page_size - 1) // page_size)
+    page = min(max(page, 0), page_count - 1)
+    start = page * page_size
+    return rows[start : start + page_size], page, page_count
+
+
 class MonitorService:
     def __init__(self):
         self.alerted_ids = set()
@@ -127,6 +137,7 @@ class MonitorService:
                 result = cursor.fetchall()
 
             active_queries = 0
+            seen_process_ids = set()
             for row in result:
                 (
                     process_id,
@@ -139,6 +150,11 @@ class MonitorService:
                     user_name,
                     computer_name,
                 ) = row
+                process_id_key = str(process_id)
+                if process_id_key in seen_process_ids:
+                    continue
+                seen_process_ids.add(process_id_key)
+
                 if command == "Query":
                     active_queries += 1
 
@@ -154,14 +170,13 @@ class MonitorService:
                     "Info": info,
                 }
                 rows.append(display_row)
-                process_id = str(process_id)
-                current_active_ids.add(process_id)
+                current_active_ids.add(process_id_key)
 
                 client_ip = host.split(":")[0] if host else ""
                 if (
                     command == "Query"
                     and time_sec > 30
-                    and process_id not in self.alerted_ids
+                    and process_id_key not in self.alerted_ids
                 ):
                     is_ignored = any(
                         ignored_ip in client_ip for ignored_ip in ignored_ips
@@ -169,7 +184,7 @@ class MonitorService:
                     if not is_ignored:
                         alerts.append(
                             self.query_alert(
-                                process_id,
+                                process_id_key,
                                 db_user,
                                 host,
                                 user_name,
@@ -178,7 +193,7 @@ class MonitorService:
                                 info,
                             )
                         )
-                    self.alerted_ids.add(process_id)
+                    self.alerted_ids.add(process_id_key)
 
             self.alerted_ids.intersection_update(current_active_ids)
             return rows, {

@@ -25,7 +25,12 @@ from kivy.uix.widget import Widget
 from kivy.graphics import Color, Line, Rectangle
 from kivy.utils import platform
 
-from monitor import MonitorService, PROCESS_COLUMNS, sort_processes
+from monitor import (
+    MonitorService,
+    PROCESS_COLUMNS,
+    paginate_processes,
+    sort_processes,
+)
 
 
 THAI_FONT = "NotoSansThai"
@@ -171,15 +176,23 @@ class MonitorApp(App):
         self.sort_reverse = False
         self.history = {"write_rate": [], "active_queries": [], "connections": []}
         self.config_error = ""
+        self.previous_screen = "dashboard"
+        self.process_cards = {}
+        self.process_order = []
+        self.process_page = 0
+        self.process_page_size = 20
 
     def build(self):
         self.root_manager = ScreenManager()
         self.dashboard = Screen(name="dashboard")
+        self.connections_screen = Screen(name="connections")
         self.settings_screen = Screen(name="settings")
         self._load_config()
         self._build_dashboard()
+        self._build_connections()
         self._build_settings()
         self.root_manager.add_widget(self.dashboard)
+        self.root_manager.add_widget(self.connections_screen)
         self.root_manager.add_widget(self.settings_screen)
         Window.bind(on_keyboard=self._handle_back_key)
         Clock.schedule_once(lambda _dt: self._show_startup_state(), 0)
@@ -216,12 +229,9 @@ class MonitorApp(App):
     def _build_dashboard(self):
         layout = BoxLayout(
             orientation="vertical",
-            size_hint_y=None,
             padding=dp(12),
             spacing=dp(8),
         )
-        layout.bind(minimum_height=layout.setter("height"))
-        layout.canvas.before.clear()
         with layout.canvas.before:
             Color(*BACKGROUND)
             layout.background = Rectangle(pos=layout.pos, size=layout.size)
@@ -230,16 +240,10 @@ class MonitorApp(App):
             size=lambda *_: self._update_background(layout),
         )
 
-        header = BoxLayout(
-            size_hint_y=None, height=dp(48), spacing=dp(8)
-        )
-        header.add_widget(
-            make_label("HOSxP Monitor", size=20, bold=True)
-        )
-        header.add_widget(
-            make_button("ตั้งค่า", self.open_settings, height=42)
-        )
+        header = self._make_page_header("HOSxP Monitor")
         layout.add_widget(header)
+
+        layout.add_widget(self._make_navigation_tabs("dashboard"))
 
         self.status_label = make_label(
             "ยังไม่ได้เชื่อมต่อฐานข้อมูล", size=12, color=MUTED
@@ -248,6 +252,12 @@ class MonitorApp(App):
         self.status_label.height = dp(24)
         layout.add_widget(self.status_label)
 
+        content = BoxLayout(
+            orientation="vertical",
+            size_hint_y=None,
+            spacing=dp(8),
+        )
+        content.bind(minimum_height=content.setter("height"))
         self.charts = {
             "write_rate": HistoryChart(
                 "Disk write (MB/s)", (0.12, 0.48, 0.78, 1)
@@ -260,40 +270,97 @@ class MonitorApp(App):
             ),
         }
         for chart in self.charts.values():
-            layout.add_widget(chart)
+            content.add_widget(chart)
 
-        control_grid = GridLayout(
-            cols=2, spacing=dp(8), size_hint_y=None, height=dp(100)
+        action_row = GridLayout(
+            cols=2, spacing=dp(8), size_hint_y=None, height=dp(48)
         )
-        control_grid.add_widget(
+        action_row.add_widget(
             make_button("รีเฟรชข้อมูล", self.refresh_data)
         )
-        control_grid.add_widget(
+        action_row.add_widget(
             make_button("Export CSV", self.export_csv, color=(0.12, 0.58, 0.34, 1))
         )
-        control_grid.add_widget(
-            make_button(
-                "Kill process",
-                self.confirm_kill,
-                color=(0.78, 0.22, 0.20, 1),
-            )
+        content.add_widget(action_row)
+
+        auto_box = BoxLayout(
+            size_hint_y=None,
+            height=dp(40),
+            spacing=dp(8),
+            padding=(dp(6), 0),
         )
-        auto_box = BoxLayout(spacing=dp(8), padding=(dp(6), 0))
         auto_box.add_widget(make_label("Auto 5 วินาที", size=13))
         self.auto_switch = Switch(active=True)
         self.auto_switch.bind(active=self._set_auto_refresh)
         auto_box.add_widget(self.auto_switch)
-        control_grid.add_widget(auto_box)
-        layout.add_widget(control_grid)
+        content.add_widget(auto_box)
+
+        monitor_scroll = ScrollView(
+            do_scroll_x=False,
+            scroll_distance=dp(10),
+        )
+        monitor_scroll.add_widget(content)
+        layout.add_widget(monitor_scroll)
+        self.dashboard.add_widget(layout)
+
+    def _build_connections(self):
+        layout = BoxLayout(
+            orientation="vertical",
+            padding=dp(12),
+            spacing=dp(6),
+        )
+        with layout.canvas.before:
+            Color(*BACKGROUND)
+            layout.background = Rectangle(pos=layout.pos, size=layout.size)
+        layout.bind(
+            pos=lambda *_: self._update_background(layout),
+            size=lambda *_: self._update_background(layout),
+        )
+
+        layout.add_widget(self._make_page_header("ผู้เชื่อมต่อ"))
+        layout.add_widget(self._make_navigation_tabs("connections"))
+
+        self.process_count = make_label("ผู้เชื่อมต่อ (0)", size=15, bold=True)
+        self.process_count.size_hint_y = None
+        self.process_count.height = dp(26)
+        layout.add_widget(self.process_count)
+
+        actions = GridLayout(
+            cols=3, spacing=dp(6), size_hint_y=None, height=dp(44)
+        )
+        actions.add_widget(
+            make_button("รีเฟรช", self.refresh_data, height=42)
+        )
+        actions.add_widget(
+            make_button(
+                "Export CSV",
+                self.export_csv,
+                color=(0.12, 0.58, 0.34, 1),
+                height=42,
+            )
+        )
+        actions.add_widget(
+            make_button(
+                "Kill process",
+                self.confirm_kill,
+                color=(0.78, 0.22, 0.20, 1),
+                height=42,
+            )
+        )
+        for button in actions.children:
+            button.font_size = sp(12)
+        layout.add_widget(actions)
 
         sort_box = BoxLayout(
-            size_hint_y=None, height=dp(42), spacing=dp(8)
+            size_hint_y=None, height=dp(38), spacing=dp(6)
         )
-        sort_box.add_widget(make_label("เรียงตาม", size=13))
+        sort_box.add_widget(make_label("เรียงตาม", size=12))
         self.sort_spinner = Spinner(
             text="ID",
             values=PROCESS_COLUMNS,
             size_hint_x=0.7,
+            size_hint_y=None,
+            height=dp(38),
             background_normal="",
             background_color=(0.88, 0.92, 0.96, 1),
             color=NAVY,
@@ -302,21 +369,18 @@ class MonitorApp(App):
         self.sort_spinner.bind(text=self._sort_changed)
         sort_box.add_widget(self.sort_spinner)
         sort_box.add_widget(
-            make_button("สลับลำดับ", self.toggle_sort, height=40)
+            make_button("สลับลำดับ", self.toggle_sort, height=38)
         )
         layout.add_widget(sort_box)
 
-        self.process_count = make_label("Processes (0)", size=15, bold=True)
-        self.process_count.size_hint_y = None
-        self.process_count.height = dp(28)
-        layout.add_widget(self.process_count)
-
         copy_controls = GridLayout(
-            cols=3, spacing=dp(6), size_hint_y=None, height=dp(44)
+            cols=3, spacing=dp(6), size_hint_y=None, height=dp(40)
         )
         self.copy_column = Spinner(
             text="Info",
             values=PROCESS_COLUMNS,
+            size_hint_y=None,
+            height=dp(40),
             background_normal="",
             background_color=(0.88, 0.92, 0.96, 1),
             color=NAVY,
@@ -324,23 +388,73 @@ class MonitorApp(App):
         )
         copy_controls.add_widget(self.copy_column)
         copy_controls.add_widget(
-            make_button("คัดลอกช่อง", self.copy_selected_cell, height=42)
+            make_button("คัดลอกช่อง", self.copy_selected_cell, height=40)
         )
         copy_controls.add_widget(
-            make_button("คัดลอกแถว", self.copy_row, height=42)
+            make_button("คัดลอกแถว", self.copy_row, height=40)
         )
         layout.add_widget(copy_controls)
+
+        page_controls = BoxLayout(
+            size_hint_y=None, height=dp(38), spacing=dp(6)
+        )
+        self.previous_page_button = make_button(
+            "ก่อนหน้า", lambda *_: self._change_process_page(-1), height=36
+        )
+        page_controls.add_widget(self.previous_page_button)
+        self.process_page_label = make_label("หน้า 1/1", size=12)
+        self.process_page_label.halign = "center"
+        page_controls.add_widget(self.process_page_label)
+        self.next_page_button = make_button(
+            "ถัดไป", lambda *_: self._change_process_page(1), height=36
+        )
+        page_controls.add_widget(self.next_page_button)
+        layout.add_widget(page_controls)
 
         self.process_list = GridLayout(
             cols=1, spacing=dp(8), size_hint_y=None, padding=(0, dp(4))
         )
         self.process_list.bind(minimum_height=self.process_list.setter("height"))
-        layout.size_hint_y = None
-        layout.add_widget(self.process_list)
+        self.process_scroll = ScrollView(
+            do_scroll_x=False,
+            scroll_distance=dp(10),
+            scroll_timeout=120,
+        )
+        self.process_scroll.add_widget(self.process_list)
+        layout.add_widget(self.process_scroll)
+        self.connections_screen.add_widget(layout)
+        self._render_processes()
 
-        dashboard_scroll = ScrollView(do_scroll_x=False)
-        dashboard_scroll.add_widget(layout)
-        self.dashboard.add_widget(dashboard_scroll)
+    def _make_page_header(self, title):
+        header = BoxLayout(
+            size_hint_y=None, height=dp(42), spacing=dp(8)
+        )
+        header.add_widget(make_label(title, size=18, bold=True))
+        header.add_widget(
+            make_button("ตั้งค่า", self.open_settings, height=40)
+        )
+        return header
+
+    def _make_navigation_tabs(self, active_screen):
+        tabs = GridLayout(
+            cols=2, spacing=dp(8), size_hint_y=None, height=dp(40)
+        )
+        monitor_button = make_button(
+            "Monitor", self.open_dashboard, height=38
+        )
+        connections_button = make_button(
+            "ผู้เชื่อมต่อ", self.open_connections, height=38
+        )
+        for name, button in (
+            ("dashboard", monitor_button),
+            ("connections", connections_button),
+        ):
+            if name != active_screen:
+                button.background_color = (0.88, 0.92, 0.96, 1)
+                button.color = NAVY
+        tabs.add_widget(monitor_button)
+        tabs.add_widget(connections_button)
+        return tabs
 
     @staticmethod
     def _update_background(layout):
@@ -355,7 +469,7 @@ class MonitorApp(App):
         header.add_widget(
             make_label("ตั้งค่า Database & Discord", size=16, bold=True)
         )
-        back_button = make_button("กลับ", self.open_dashboard, height=42)
+        back_button = make_button("กลับ", self._return_from_settings, height=42)
         back_button.size_hint_x = None
         back_button.width = dp(72)
         header.add_widget(back_button)
@@ -423,7 +537,11 @@ class MonitorApp(App):
             make_button("บันทึกทั้งหมด", self.save_config, color=(0.12, 0.58, 0.34, 1))
         )
         buttons.add_widget(
-            make_button("ยกเลิก", self.open_dashboard, color=(0.40, 0.45, 0.51, 1))
+            make_button(
+                "ยกเลิก",
+                self._return_from_settings,
+                color=(0.40, 0.45, 0.51, 1),
+            )
         )
         root.add_widget(buttons)
         self.settings_screen.add_widget(root)
@@ -442,6 +560,7 @@ class MonitorApp(App):
             self.refresh_data()
 
     def open_settings(self, *_args):
+        self.previous_screen = self.root_manager.current
         for key, field in self.config_inputs.items():
             field.text = str(
                 self.settings.get(key, "3306" if key == "port" else "")
@@ -449,11 +568,20 @@ class MonitorApp(App):
         self._render_ip_list()
         self.root_manager.current = "settings"
 
+    def _return_from_settings(self, *_args):
+        self.root_manager.current = self.previous_screen
+
     def open_dashboard(self, *_args):
         self.root_manager.current = "dashboard"
 
+    def open_connections(self, *_args):
+        self.root_manager.current = "connections"
+
     def on_back_button(self):
         if self.root_manager.current == "settings":
+            self._return_from_settings()
+            return True
+        if self.root_manager.current == "connections":
             self.open_dashboard()
             return True
         return False
@@ -501,7 +629,7 @@ class MonitorApp(App):
         except (OSError, ValueError, configparser.Error) as error:
             self.show_message("บันทึกไม่สำเร็จ", str(error))
             return
-        self.open_dashboard()
+        self._return_from_settings()
         self.refresh_data()
         self.show_message("สำเร็จ", "บันทึกการตั้งค่าเรียบร้อยแล้ว")
 
@@ -606,10 +734,19 @@ class MonitorApp(App):
 
     def _sort_changed(self, _spinner, column):
         self.sort_column = column
+        self.process_page = 0
+        self.selected_row = None
         self._render_processes()
 
     def toggle_sort(self, *_args):
         self.sort_reverse = not self.sort_reverse
+        self.process_page = 0
+        self.selected_row = None
+        self._render_processes()
+
+    def _change_process_page(self, page_delta):
+        self.process_page += page_delta
+        self.selected_row = None
         self._render_processes()
 
     def refresh_data(self, *_args):
@@ -628,7 +765,20 @@ class MonitorApp(App):
 
         def success(result):
             self.refreshing = False
+            selected_id = (
+                str(self.selected_row.get("ID"))
+                if self.selected_row
+                else None
+            )
             self.rows, metrics, alerts = result
+            self.selected_row = next(
+                (
+                    row
+                    for row in self.rows
+                    if str(row.get("ID")) == selected_id
+                ),
+                None,
+            )
             self.history["write_rate"].append(metrics["write_rate"])
             self.history["active_queries"].append(metrics["active_queries"])
             self.history["connections"].append(metrics["connections"])
@@ -644,6 +794,7 @@ class MonitorApp(App):
 
         def failure(error):
             self.refreshing = False
+            self.selected_row = None
             self.rows = [
                 {
                     "ID": "Error",
@@ -682,53 +833,110 @@ class MonitorApp(App):
         )
 
     def _render_processes(self):
-        self.process_list.clear_widgets()
         rows = sort_processes(
             self.rows, self.sort_column, reverse=self.sort_reverse
         )
-        self.process_count.text = f"Processes ({len(rows)})"
-        for row in rows:
-            selected = row is self.selected_row
-            text = (
+        self.process_count.text = f"ผู้เชื่อมต่อ ({len(rows)})"
+        visible_rows, self.process_page, page_count = paginate_processes(
+            rows, self.process_page, self.process_page_size
+        )
+        self.process_page_label.text = (
+            f"หน้า {self.process_page + 1}/{page_count}"
+        )
+        self.previous_page_button.disabled = self.process_page == 0
+        self.next_page_button.disabled = self.process_page == page_count - 1
+
+        row_ids = [str(row.get("ID", "")) for row in visible_rows]
+        if self.selected_row and str(self.selected_row.get("ID")) not in row_ids:
+            self.selected_row = None
+        row_id_set = set(row_ids)
+        for process_id in set(self.process_cards) - row_id_set:
+            self.process_list.remove_widget(
+                self.process_cards.pop(process_id)
+            )
+
+        ordered_cards = []
+        for row in visible_rows:
+            process_id = str(row.get("ID", ""))
+            card = self.process_cards.get(process_id)
+            if card is None:
+                card = Button(
+                    size_hint_y=None,
+                    height=dp(148),
+                    background_normal="",
+                    color=NAVY,
+                    font_size=sp(12),
+                    font_name=THAI_FONT,
+                    halign="left",
+                    valign="middle",
+                    padding=(dp(12), dp(6)),
+                )
+                card.bind(
+                    size=lambda widget, size: setattr(
+                        widget, "text_size", (size[0] - dp(24), None)
+                    )
+                )
+                card.bind(
+                    on_release=lambda _button, value=process_id: (
+                        self.select_process(value)
+                    )
+                )
+                self.process_cards[process_id] = card
+            card.text = (
                 f"ID {row.get('ID', '-')}  ·  {row.get('Command', '-')}"
                 f"  ·  {row.get('Time', '-')}s\n"
-                f"DB user: {row.get('DB User', '-')}\n"
-                f"Host: {row.get('Host IP', '-')}\n"
-                f"HOSxP user: {row.get('HOSxP User Name', '-')}\n"
+                f"IP: {row.get('Host IP', '-')}\n"
+                f"DB user: {row.get('DB User', '-')}"
+                f"  ·  HOSxP user: {row.get('HOSxP User Name', '-')}\n"
                 f"Computer: {row.get('Computer Name', '-')}"
                 f"  ·  DB: {row.get('db', '-')}\n"
                 f"Info: {str(row.get('Info') or '-')[:180]}"
             )
-            card = Button(
-                text=text,
-                size_hint_y=None,
-                height=dp(148),
-                background_normal="",
-                background_color=(
-                    (0.84, 0.92, 0.99, 1)
-                    if selected
-                    else CARD
-                ),
-                color=NAVY,
-                font_size=sp(12),
-                font_name=THAI_FONT,
-                halign="left",
-                valign="middle",
-                padding=(dp(12), dp(6)),
+            selected_id = (
+                str(self.selected_row.get("ID"))
+                if self.selected_row
+                else None
             )
-            card.bind(
-                size=lambda widget, size: setattr(
-                    widget, "text_size", (size[0] - dp(24), None)
+            card.background_color = (
+                (0.84, 0.92, 0.99, 1)
+                if process_id == selected_id
+                else CARD
+            )
+            ordered_cards.append(card)
+
+        if row_ids != self.process_order:
+            scroll_y = (
+                self.process_scroll.scroll_y
+                if hasattr(self, "process_scroll")
+                else 1
+            )
+            self.process_list.clear_widgets()
+            for card in ordered_cards:
+                self.process_list.add_widget(card)
+            self.process_order = row_ids
+            if hasattr(self, "process_scroll"):
+                Clock.schedule_once(
+                    lambda _dt, value=scroll_y: setattr(
+                        self.process_scroll, "scroll_y", value
+                    ),
+                    0,
                 )
-            )
-            card.bind(
-                on_release=lambda _button, value=row: self.select_row(value)
-            )
-            self.process_list.add_widget(card)
 
     def select_row(self, row):
         self.selected_row = row
         self._render_processes()
+
+    def select_process(self, process_id):
+        row = next(
+            (
+                item
+                for item in self.rows
+                if str(item.get("ID")) == process_id
+            ),
+            None,
+        )
+        if row is not None:
+            self.select_row(row)
 
     def copy_cell(self, column):
         if not self.selected_row:
@@ -763,13 +971,15 @@ class MonitorApp(App):
         process_id = self.selected_row.get("ID")
         if process_id in ("-", "Error", "", None):
             return
+        process_host = self.selected_row.get("Host IP") or "-"
 
         content = BoxLayout(
             orientation="vertical", padding=dp(14), spacing=dp(10)
         )
         content.add_widget(
             make_label(
-                f"ยืนยันการปิด process ID {process_id}?",
+                f"ยืนยัน Kill process ID {process_id}\n"
+                f"จาก IP: {process_host}?",
                 size=15,
                 color=NAVY,
             )
@@ -780,7 +990,7 @@ class MonitorApp(App):
             title_font=THAI_FONT,
             content=content,
             size_hint=(0.88, None),
-            height=dp(170),
+            height=dp(190),
         )
         actions.add_widget(
             make_button(
